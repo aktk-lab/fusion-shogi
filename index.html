@@ -1,0 +1,369 @@
+<!DOCTYPE html><html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>モバイル将棋（単一HTML / スマホ対応 / 対AI）</title>
+  <style>
+    :root{
+      --cols: 9; --rows: 9;
+      --light:#F3E5C5; --dark:#C9A86A; /* 将棋盤っぽい */
+      --sel:#ffec6e; --hint: rgba(40,167,69,.35); --hint-capture: rgba(220,53,69,.35); --drop: rgba(0,123,255,.35);
+      --bg:#0f1115; --panel:#151922; --text:#e8ecf1; --muted:#aab3c2; --accent:#00bcd4; --danger:#ff6b6b;
+    }
+    *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+    html,body{height:100%}
+    body{margin:0; background:var(--bg); color:var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans JP, Helvetica, Arial}header{position:sticky; top:0; z-index:5; background:linear-gradient(180deg, rgba(15,17,21,.95), rgba(15,17,21,.7)); backdrop-filter: blur(8px); border-bottom:1px solid #222}
+.toolbar{display:grid; grid-template-columns: 1fr auto; gap:8px; padding:10px 12px; align-items:center}
+.toolbar .left{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+.toolbar .right{display:flex; gap:8px; align-items:center}
+.btn,select{background:var(--panel); color:var(--text); border:1px solid #2a2f3a; border-radius:12px; padding:10px 12px; font-size:14px}
+.btn{cursor:pointer}
+.btn:active{transform:translateY(1px)}
+.badge{font-size:12px; color:var(--muted)}
+
+main{display:grid; place-items:center; padding:12px}
+.wrap{width:100%; max-width:92vmin}
+
+.board{position:relative; width:100%; aspect-ratio: var(--cols) / var(--rows); display:grid; grid-template-columns:repeat(var(--cols),1fr); grid-template-rows:repeat(var(--rows),1fr); border:8px solid #1b1f2a; border-radius:16px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.sq{position:relative; display:grid; place-items:center}
+.sq.light{background:var(--light)} .sq.dark{background:var(--dark)}
+.sq.highlight{outline:3px solid var(--sel); outline-offset:-3px}
+
+.hint{position:absolute; width:54%; height:54%; border-radius:50%; background:var(--hint); box-shadow: inset 0 0 0 2px rgba(255,255,255,.6); pointer-events:none}
+.hint.capture{width:90%; height:90%; background:var(--hint-capture); border:2px solid rgba(255,255,255,.7)}
+.hint.drop{width:90%; height:90%; background:var(--drop); border:2px dashed rgba(255,255,255,.8); border-radius:14px}
+
+.piece{position:absolute; width:92%; height:92%; border-radius:12px; display:grid; place-items:center; font-weight:800; font-size: clamp(16px, 6vmin, 28px); user-select:none; transition: transform 140ms ease; box-shadow:0 6px 12px rgba(0,0,0,.35), inset 0 -3px 6px rgba(0,0,0,.25); border:2px solid #d9dde6; background:#f7f8fb; color:#0f1115}
+.piece.b{background:#2a2f3a; color:#f2f4f8; border-color:#3a4152}
+.piece.prom{outline:3px solid #ff4757}
+
+.status{margin-top:8px; text-align:center; font-size:14px; color:var(--muted)}
+
+.hands{display:grid; grid-template-columns:1fr; gap:8px; margin-top:10px}
+.hand{background:var(--panel); border:1px solid #2a2f3a; border-radius:12px; padding:8px}
+.hand h3{margin:0 0 6px 0; font-size:13px; color:var(--muted)}
+.hand .tokens{display:flex; flex-wrap:wrap; gap:6px}
+.token{display:inline-flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid #3a4152; border-radius:10px; background:#1b2030; color:#e8ecf1; font-size:14px}
+.token.sel{outline:2px solid var(--accent)}
+.cnt{background:#2a3142; padding:2px 6px; border-radius:999px; font-size:12px}
+
+.toast{position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#1f2430; color:#f0f3f7; padding:10px 14px; border-radius:12px; border:1px solid #2b3140; font-size:13px; opacity:0; pointer-events:none; transition:opacity .25s ease; z-index:9}
+.toast.show{opacity:1}
+
+.footer{text-align:center; color:var(--muted); font-size:12px; padding:12px 0 24px}
+
+  </style>
+</head>
+<body>
+  <header>
+    <div class="toolbar">
+      <div class="left">
+        <button id="newBtn" class="btn">新規対局</button>
+        <button id="undoBtn" class="btn">一手戻す</button>
+        <button id="flipBtn" class="btn">盤反転</button>
+        <span class="badge">駒タップ→行き先タップ。持ち駒タップ→盤に打つ。</span>
+      </div>
+      <div class="right">
+        <label class="row"><span>あなた:</span>
+          <select id="sideSel">
+            <option value="S">先手</option>
+            <option value="G">後手</option>
+          </select>
+        </label>
+        <label class="row"><span>AI深さ:</span>
+          <select id="depthSel">
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  </header>  <main>
+    <div class="wrap">
+      <div id="board" class="board" aria-label="Shogi Board"></div>
+      <div id="status" class="status"></div>
+      <div class="hands">
+        <div class="hand" id="handYou">
+          <h3>あなたの持ち駒</h3>
+          <div class="tokens" id="tokensYou"></div>
+        </div>
+        <div class="hand" id="handOpp">
+          <h3>相手の持ち駒</h3>
+          <div class="tokens" id="tokensOpp"></div>
+        </div>
+      </div>
+    </div>
+  </main>  <div id="toast" class="toast"></div>
+  <div class="footer">モバイル将棋 – 単一HTML版 <span style="margin-left:6px; padding:2px 8px; border:1px solid #3a4152; border-radius:999px;">v0.9</span></div>  <script>
+(() => {
+  const COLS=9, ROWS=9; // 9x9
+  const FILES = Array.from({length:COLS},(_,i)=> String.fromCharCode('a'.charCodeAt(0)+i));
+
+  // Colors: S(先手, moves +y), G(後手, moves -y)
+  const other = c => c==='S'?'G':'S';
+
+  // Piece types
+  const Base = ['P','L','N','S','G','B','R','K']; // 歩 香 桂 銀 金 角 飛 玉
+  const Promo = ['PP','PL','PN','PS','H','D'];     // と 杏 圭 全 馬 竜
+
+  const GLYPH = {
+    P:'歩', L:'香', N:'桂', S:'銀', G:'金', B:'角', R:'飛', K:'玉',
+    PP:'と', PL:'杏', PN:'圭', PS:'全', H:'馬', D:'竜'
+  };
+
+  // Promotion mapping
+  const PROMO_OF = { P:'PP', L:'PL', N:'PN', S:'PS', B:'H', R:'D' };
+  const UNPROMO_OF = { PP:'P', PL:'L', PN:'N', PS:'S', H:'B', D:'R' };
+
+  // Values (arbitrary but reasonable for depth<=2)
+  const VAL = { P:100, L:300, N:300, S:350, G:500, B:700, R:800, K:10000, PP:500, PL:500, PN:500, PS:500, H:1200, D:1400 };
+
+  // State
+  let state=null, selected=null, selectedHand=null, flipped=false, aiDepth=2, humanSide='S';
+  const history=[];
+
+  const boardEl=document.getElementById('board');
+  const statusEl=document.getElementById('status');
+  const toastEl=document.getElementById('toast');
+  const tokensYou=document.getElementById('tokensYou');
+  const tokensOpp=document.getElementById('tokensOpp');
+
+  function toast(msg,t=1500){ toastEl.textContent=msg; toastEl.classList.add('show'); setTimeout(()=>toastEl.classList.remove('show'),t); }
+
+  function initialState(){
+    const b = Array.from({length:ROWS},()=> Array(COLS).fill(null));
+    const put=(x,y,t,c,pr=false)=> b[y][x]={type:t,color:c};
+
+    // Sente bottom (y=0..2)
+    // row 0: L N S G K G S N L
+    ['L','N','S','G','K','G','S','N','L'].forEach((t,x)=> put(x,0,t,'S'));
+    // row 1: . R . . . . . B .  (R at x=1, B at x=7)
+    put(1,1,'R','S'); put(7,1,'B','S');
+    // row 2: Pawns
+    for(let x=0;x<COLS;x++) put(x,2,'P','S');
+
+    // Gote top (y=6..8) mirrored
+    ['L','N','S','G','K','G','S','N','L'].forEach((t,x)=> put(x,8,t,'G'));
+    put(7,7,'R','G'); put(1,7,'B','G');
+    for(let x=0;x<COLS;x++) put(x,6,'P','G');
+
+    const hands={S:{}, G:{}}; for(const t of Base) hands.S[t]=0, hands.G[t]=0;
+
+    return {board:b, hands, turn:'S', finished:false, winner:null, reason:null, fullmove:1};
+  }
+
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+  function inside(x,y){ return x>=0 && x<COLS && y>=0 && y<ROWS; }
+  function pieceAt(s,x,y){ return s.board[y][x]; }
+  function setPiece(s,x,y,p){ s.board[y][x]=p; }
+
+  function visualIndexOf(x,y){ const vx = flipped? COLS-1-x : x; const vy = flipped? ROWS-1-y : y; return vy*COLS+vx; }
+
+  function render(){
+    boardEl.style.setProperty('--cols',COLS); boardEl.style.setProperty('--rows',ROWS);
+    boardEl.innerHTML='';
+
+    for(let ry=0; ry<ROWS; ry++){
+      for(let rx=0; rx<COLS; rx++){
+        const x = flipped? COLS-1-rx : rx; const y = flipped? ROWS-1-ry : ry;
+        const sq=document.createElement('div'); sq.className='sq ' + (((x+y)%2===0)?'light':'dark'); sq.dataset.x=x; sq.dataset.y=y;
+        const btn=document.createElement('button'); btn.style.position='absolute'; btn.style.inset='0'; btn.style.opacity=0; btn.addEventListener('click', onSquareTap); sq.appendChild(btn);
+        boardEl.appendChild(sq);
+      }
+    }
+
+    // pieces
+    for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){
+      const p=pieceAt(state,x,y); if(!p) continue; const idx=visualIndexOf(x,y); const cell=boardEl.children[idx];
+      const el=document.createElement('div'); el.className='piece'+(p.color==='G'?' b':'')+(isPromoted(p.type)?' prom':''); el.textContent=GLYPH[p.type]||'?'; el.dataset.x=x; el.dataset.y=y; el.addEventListener('click', ()=> onPieceTap(x,y)); cell.appendChild(el);
+    }
+
+    // selection & hints
+    if(selected){ const idx=visualIndexOf(selected.x,selected.y); boardEl.children[idx].classList.add('highlight');
+      const p=pieceAt(state,selected.x,selected.y); const moves=genMovesFrom(state,selected.x,selected.y,p.color,false).filter(m=> isLegalMove(state,m,p.color));
+      for(const m of moves){ const d=visualIndexOf(m.to.x,m.to.y); const cell=boardEl.children[d]; const t=pieceAt(state,m.to.x,m.to.y); const h=document.createElement('div'); h.className='hint'+(t&&t.color!==p.color?' capture':''); cell.appendChild(h); }
+    }
+
+    // drop hints
+    if(selectedHand){ const drops=genDrops(state, currentTurnColorForHuman());
+      for(const m of drops){ const d=visualIndexOf(m.to.x,m.to.y); const cell=boardEl.children[d]; const h=document.createElement('div'); h.className='hint drop'; cell.appendChild(h); }
+    }
+
+    updateHands();
+    updateStatus();
+  }
+
+  function isPromoted(t){ return Promo.includes(t); }
+
+  function onPieceTap(x,y){ if(state.finished) return; if(state.turn!==currentTurnColorForHuman()){ toast('相手の手番'); return; }
+    const p=pieceAt(state,x,y); if(!p) return; if(p.color!==currentTurnColorForHuman()){ toast('自分の駒を選んでください'); return; }
+    selectedHand=null; if(selected && selected.x===x && selected.y===y){ selected=null; render(); return; }
+    selected={x,y}; render();
+  }
+
+  function onSquareTap(e){ if(state.finished) return; const sq=e.currentTarget.parentElement; const x=+sq.dataset.x, y=+sq.dataset.y;
+    if(state.turn!==currentTurnColorForHuman()){ toast('相手の手番'); return; }
+
+    // drop mode
+    if(selectedHand){ const drops=genDrops(state, currentTurnColorForHuman()); const m=drops.find(m=> m.to.x===x && m.to.y===y && m.drop===selectedHand);
+      if(!m){ selectedHand=null; render(); return; }
+      if(isLegalMove(state,m, state.turn)) { pushHistory(); state=applyMove(state,m); selectedHand=null; selected=null; render(); setTimeout(aiTurnIfNeeded,10); } else { toast('その打ちは不合法'); selectedHand=null; render(); }
+      return;
+    }
+
+    if(!selected) return; const from=selected; const p=pieceAt(state,from.x,from.y);
+    const moves=genMovesFrom(state,from.x,from.y,p.color,false).filter(m=> isLegalMove(state,m,p.color));
+    let m = moves.find(m=> m.to.x===x && m.to.y===y);
+    if(!m){ selected=null; render(); return; }
+
+    // promotion prompt if both allowed
+    if(m.kind==='move' || m.kind==='capture'){
+      const can = canPromote(p, from.y, y, p.color);
+      const must = mustPromote(p, y, p.color);
+      if(must && can){ m = {...m, kind:'promote', promo: PROMO_OF[p.type]}; }
+      else if(can){ if(confirm('成りますか？')) m = {...m, kind:'promote', promo: PROMO_OF[p.type]}; }
+    }
+
+    pushHistory(); state=applyMove(state,m); selected=null; render(); setTimeout(aiTurnIfNeeded,10);
+  }
+
+  function updateHands(){
+    const you = humanSide; const opp = other(you);
+    tokensYou.innerHTML=''; tokensOpp.innerHTML='';
+    for(const t of ['P','L','N','S','G','B','R']){
+      const c = state.hands[you][t]; if(c>0){ const el=handToken(t,c,true); tokensYou.appendChild(el); }
+    }
+    for(const t of ['P','L','N','S','G','B','R']){
+      const c = state.hands[opp][t]; if(c>0){ const el=handToken(t,c,false); tokensOpp.appendChild(el); }
+    }
+  }
+  function handToken(t,count,forYou){ const el=document.createElement('button'); el.className='token'+(selectedHand===t&&forYou?' sel':''); el.textContent=GLYPH[t]||t; const c=document.createElement('span'); c.className='cnt'; c.textContent='x'+count; el.appendChild(c); if(forYou){ el.addEventListener('click',()=>{ if(state.turn!==currentTurnColorForHuman()){ toast('相手の手番'); return; } selected=null; selectedHand=(selectedHand===t?null:t); render(); }); } else { el.disabled=true; el.style.opacity=.7; } return el; }
+
+  function currentTurnColorForHuman(){ return humanSide; }
+
+  // --- Move generation ---
+  function genAllMoves(s,color){ const list=[]; for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){ const p=pieceAt(s,x,y); if(!p || p.color!==color) continue; const ms=genMovesFrom(s,x,y,color,false); for(const m of ms){ if(isLegalMove(s,m,color)) list.push(m); } } // drops
+    const ds = genDrops(s,color).filter(m=> isLegalMove(s,m,color)); list.push(...ds); return list; }
+
+  function genMovesFrom(s,x,y,color,forAttack){ const p=pieceAt(s,x,y); if(!p) return []; const t=p.type; const moves=[]; const dir = (color==='S')? +1 : -1;
+    const add=(tx,ty,kind)=>{ if(!inside(tx,ty)) return; const q=pieceAt(s,tx,ty); if(q){ if(q.color!==color) moves.push({kind:'capture', from:{x,y}, to:{x:tx,y:ty}}); } else { moves.push({kind:'move', from:{x,y}, to:{x:tx,y:ty}}); } };
+
+    function slide(dx,dy, extraStep=false){ let cx=x+dx, cy=y+dy; while(inside(cx,cy)){ const q=pieceAt(s,cx,cy); if(!q){ moves.push({kind:'move', from:{x,y}, to:{x:cx,y:cy}}); cx+=dx; cy+=dy; } else { if(q.color!==color) moves.push({kind:'capture', from:{x,y}, to:{x:cx,y:cy}}); break; } } if(extraStep){ // for 馬/竜 one-step bonus later handled separately
+      }
+    }
+
+    switch(t){
+      case 'P': add(x,y+dir); break;
+      case 'L': { let cy=y+dir; while(inside(x,cy)){ const q=pieceAt(s,x,cy); if(!q) moves.push({kind:'move', from:{x,y}, to:{x,y:cy}}); else { if(q.color!==color) moves.push({kind:'capture',from:{x,y},to:{x,y:cy}}); break; } cy+=dir; } break; }
+      case 'N': { const ty=y+2*dir; for(const dx of [-1,1]){ add(x+dx, ty); } break; }
+      case 'S': { const opts=[[0,dir],[1,dir],[-1,dir],[1,-dir],[-1,-dir]]; for(const [dx,dy] of opts) add(x+dx,y+dy); break; }
+      case 'G': case 'PP': case 'PL': case 'PN': case 'PS': { const opts=[[0,dir],[1,dir],[-1,dir],[1,0],[-1,0],[0,-1*dir]]; for(const [dx,dy] of opts) add(x+dx,y+dy); break; }
+      case 'K': { const opts=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]; for(const [dx,dy] of opts) add(x+dx,y+dy); break; }
+      case 'B': { for(const [dx,dy] of [[1,1],[1,-1],[-1,1],[-1,-1]]) slide(dx,dy); break; }
+      case 'R': { for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) slide(dx,dy); break; }
+      case 'H': { for(const [dx,dy] of [[1,1],[1,-1],[-1,1],[-1,-1]]) slide(dx,dy); for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) add(x+dx,y+dy); break; }
+      case 'D': { for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) slide(dx,dy); for(const [dx,dy] of [[1,1],[1,-1],[-1,1],[-1,-1]]) add(x+dx,y+dy); break; }
+      default: break;
+    }
+
+    // add promotion variants
+    const out=[]; for(const m of moves){ if((m.kind==='move'||m.kind==='capture') && canPromote(p, y, m.to.y, color)){ const must=mustPromote(p, m.to.y, color); if(must){ out.push({...m, kind:'promote', promo: PROMO_OF[t]}); } else { out.push(m); out.push({...m, kind:'promote', promo: PROMO_OF[t]}); } } else { out.push(m); } }
+    return out;
+  }
+
+  function inPromoZone(y,color){ return color==='S'? (y>=6) : (y<=2); }
+  function canPromote(p, fromY, toY, color){ if(!(p.type in PROMO_OF)) return false; return inPromoZone(fromY,color) || inPromoZone(toY,color); }
+  function mustPromote(p, toY, color){ if(!(p.type in PROMO_OF)) return false; if(p.type==='P' || p.type==='L'){ return (color==='S')? (toY===8) : (toY===0); } if(p.type==='N'){ return (color==='S')? (toY>=7) : (toY<=1); } return false; }
+
+  // Drops
+  function genDrops(s,color){ const res=[]; const hand=s.hands[color]; for(const t of ['P','L','N','S','G','B','R']){ if(hand[t]<=0) continue; for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++) if(!pieceAt(s,x,y)){
+        if(!dropAllowed(s,color,t,x,y)) continue; res.push({kind:'drop', drop:t, to:{x,y}});
+      } }
+    // filter if selectedHand set
+    return selectedHand? res.filter(m=> m.drop===selectedHand) : res;
+  }
+
+  function dropAllowed(s,color,t,x,y){
+    // cannot drop where piece would have no moves next turn
+    if(t==='P' || t==='L'){ if((color==='S' && y===8) || (color==='G' && y===0)) return false; }
+    if(t==='N'){ if((color==='S' && y>=7) || (color==='G' && y<=1)) return false; }
+    // two pawns in same file (unpromoted)
+    if(t==='P'){ for(let yy=0; yy<ROWS; yy++){ const p=pieceAt(s,x,yy); if(p && p.color===color && p.type==='P') return false; } }
+    return true;
+  }
+
+  // Check detection
+  function findKing(s,color){ for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){ const p=pieceAt(s,x,y); if(p && p.color===color && p.type==='K') return {x,y}; } return null; }
+  function squareAttackedBy(s,x,y,att){ // generate attacks of att side
+    for(let yy=0; yy<ROWS; yy++) for(let xx=0; xx<COLS; xx++){ const p=pieceAt(s,xx,yy); if(!p || p.color!==att) continue; const ms=genMovesFrom(s,xx,yy,att,true); for(const m of ms){ if(m.to && m.to.x===x && m.to.y===y){ return true; } } }
+    // also consider drops as attacks? Not needed for check state
+    return false;
+  }
+
+  function isLegalMove(s,m,color){ const t=applyMove(clone(s), m, {validateOnly:true}); if(!t) return false; const k=findKing(t,color); if(!k) return false; if(squareAttackedBy(t,k.x,k.y, other(color))) return false; // illegal self-check
+    // 打ち歩詰め: pawn-drop immediate mate forbidden
+    if(m.kind==='drop' && m.drop==='P'){ const opp=other(color); const ok=findKing(t,opp); if(ok && squareAttackedBy(t, ok.x, ok.y, color)){
+        const oppMoves=genAllMoves(t, opp); if(oppMoves.length===0) return false; // mate -> illegal
+      }
+    }
+    return true;
+  }
+
+  function applyMove(s,m,opts={}){ if(m.kind==='drop'){ const t=m.drop; const color=s.turn; if(s.hands[color][t]<=0) return null; if(pieceAt(s,m.to.x,m.to.y)) return null; setPiece(s, m.to.x, m.to.y, {type:t, color}); s.hands[color][t]--; s.turn=other(s.turn); if(s.turn==='S') s.fullmove++; return s; }
+    const {from,to}=m; const moving=pieceAt(s,from.x,from.y); if(!moving) return null; const color=moving.color; const target=pieceAt(s,to.x,to.y);
+    // capture -> piece to hand (unpromoted)
+    if(target){ const base = isPromoted(target.type)? UNPROMO_OF[target.type] : target.type; if(base==='K') return null; s.hands[color][base]++; }
+    setPiece(s, from.x, from.y, null);
+    if(m.kind==='promote'){ setPiece(s, to.x, to.y, {type:m.promo, color}); }
+    else { setPiece(s, to.x, to.y, moving); }
+    s.turn=other(s.turn); if(s.turn==='S') s.fullmove++; return s;
+  }
+
+  // Evaluation (material + hand + small mobility)
+  function evaluate(s){ let sc=0; for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){ const p=pieceAt(s,x,y); if(!p) continue; const v=VAL[p.type]||0; sc += (p.color==='S'? v : -v); }
+    for(const t of Object.keys(s.hands.S)){ sc += (VAL[t]||0) * s.hands.S[t]*0.9; sc -= (VAL[t]||0) * s.hands.G[t]*0.9; }
+    // mobility
+    const mS = genAllMovesLimitedCount(s,'S',30), mG = genAllMovesLimitedCount(s,'G',30); sc += 0.05*(mS-mG); return sc; }
+  function genAllMovesLimitedCount(s,color,limit){ let c=0; outer: { for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){ const p=pieceAt(s,x,y); if(!p||p.color!==color) continue; const ms=genMovesFrom(s,x,y,color,false); for(const m of ms){ if(isLegalMove(s,m,color)){ c++; if(c>=limit) break outer; } } } const ds=genDrops(s,color); for(const m of ds){ if(isLegalMove(s,m,color)){ c++; if(c>=limit) break; } } } return c; }
+
+  // Minimax αβ (shallow)
+  function bestMove(s,depth,color){ let best=null; let bestScore=(color==='S')?-Infinity:Infinity; const list=genAllMoves(s,color);
+    // naive ordering: captures & promotions & drops first
+    list.sort((a,b)=> weight(b)-weight(a));
+    function weight(m){ let w=0; if(m.kind==='capture') w+=3; if(m.kind==='promote') w+=2; if(m.kind==='drop') w+=1; return w; }
+    for(const m of list){ const s2=applyMove(clone(s),m); const v=search(s2, depth-1, other(color), -Infinity, Infinity); if(color==='S'){ if(v>bestScore){ bestScore=v; best=m; } } else { if(v<bestScore){ bestScore=v; best=m; } } }
+    return best; }
+
+  function search(s,depth,color,alpha,beta){ const myMoves=genAllMoves(s,color); if(depth===0 || myMoves.length===0){ if(myMoves.length===0){ const k=findKing(s,color); const inC=k && squareAttackedBy(s,k.x,k.y, other(color)); if(inC) return (color==='S'? -999999: 999999); else return 0; } return evaluate(s); }
+    // ordering
+    myMoves.sort((a,b)=> (a.kind==='capture'?1:0)+(a.kind==='promote'?1:0) - ((b.kind==='capture'?1:0)+(b.kind==='promote'?1:0))); // simple
+    if(color==='S'){ let best=-Infinity; for(const m of myMoves){ const s2=applyMove(clone(s),m); const v=search(s2, depth-1, other(color), alpha,beta); if(v>best) best=v; if(best>alpha) alpha=best; if(beta<=alpha) break; } return best; }
+    else { let best=Infinity; for(const m of myMoves){ const s2=applyMove(clone(s),m); const v=search(s2, depth-1, other(color), alpha,beta); if(v<best) best=v; if(best<beta) beta=best; if(beta<=alpha) break; } return best; }
+  }
+
+  // Controls
+  function updateStatus(){ const k=findKing(state,state.turn); const inC=k && squareAttackedBy(state,k.x,k.y, other(state.turn)); const moves=genAllMoves(state,state.turn);
+    if(moves.length===0){ state.finished=true; if(inC){ state.winner=other(state.turn); state.reason='詰み'; } else { state.winner=null; state.reason='千日/ステイル気味'; }
+    }
+    if(state.finished){ statusEl.textContent = (state.reason||'') + (state.winner? ` – 勝者: ${state.winner==='S'?'先手':'後手'}`:''); }
+    else { statusEl.textContent = `手番: ${state.turn==='S'?'先手':'後手'}` + (inC?'（王手）':''); }
+  }
+
+  function pushHistory(){ history.push(clone(state)); if(history.length>200) history.shift(); }
+  function undo(){ if(history.length){ state=history.pop(); selected=null; selectedHand=null; render(); } }
+
+  function aiTurnIfNeeded(){ if(state.finished) return; if(state.turn===humanSide) return; statusEl.textContent='相手が思考中…'; setTimeout(()=>{ const m=bestMove(state, aiDepth, state.turn); if(!m){ state.finished=true; state.reason='パス'; render(); return; } state=applyMove(state,m); render(); }, 10); }
+
+  function newGame(){ state=initialState(); selected=null; selectedHand=null; history.length=0; render(); if(humanSide==='G') setTimeout(aiTurnIfNeeded,80); }
+
+  document.getElementById('newBtn').addEventListener('click', newGame);
+  document.getElementById('undoBtn').addEventListener('click', undo);
+  document.getElementById('flipBtn').addEventListener('click', ()=>{ flipped=!flipped; render(); });
+  document.getElementById('sideSel').addEventListener('change', e=>{ humanSide=e.target.value; newGame(); });
+  document.getElementById('depthSel').addEventListener('change', e=>{ aiDepth=+e.target.value; toast('AI深さ: '+aiDepth); });
+
+  // boot
+  humanSide=document.getElementById('sideSel').value; aiDepth=+document.getElementById('depthSel').value; newGame();
+})();
+  </script></body>
+</html>
